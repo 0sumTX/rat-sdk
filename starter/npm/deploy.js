@@ -35,10 +35,11 @@ export async function deploy(path = built(), { say = console.log, pause = 3000 }
   // The lease has a secret in it. It stays next to the program in target, which git ignores.
   const file = join(dirname(path), "draft.json");
   let lease = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
-  if (lease && (Date.parse(lease.expires_at) < Date.now() || program.length > lease.max_bytes)) lease = undefined;
+  if (lease && program.length > lease.max_bytes) lease = undefined;
   if (lease) {
-    const { status } = await call(`${PROGRAMS}/${lease.id}`);
-    if (status === "closing" || status === "closed") lease = undefined;
+    // Draft can extend an active lease after the local deadline was saved.
+    const { status, expires_at } = await call(`${PROGRAMS}/${lease.id}`);
+    if (status === "closing" || status === "closed" || Date.parse(expires_at ?? lease.expires_at) <= Date.now()) lease = undefined;
   }
   if (!lease) {
     const { id, program_id, lease_secret, max_bytes, expires_at } = await call(PROGRAMS, {

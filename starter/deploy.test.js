@@ -23,18 +23,18 @@ function setUp(program) {
   globalThis.fetch = async (url, { method = "GET", headers = {}, body } = {}) => {
     draft.calls.push({ url, method, headers });
     if (draft.refuse) return new Response(JSON.stringify({ message: draft.refuse }), { status: 429 });
-    const expires_at = new Date(Date.now() + 1e8).toISOString();
     if (method === "POST") {
+      draft.expires_at = new Date(Date.now() + 1e8).toISOString();
       draft.made++;
       draft.status = "ready";
-      return Response.json({ id: `drf_${draft.made}`, program_id: `Program${draft.made}`, lease_secret: "secret", max_bytes: JSON.parse(body).max_bytes, expires_at }, { status: 201 });
+      return Response.json({ id: `drf_${draft.made}`, program_id: `Program${draft.made}`, lease_secret: "secret", max_bytes: JSON.parse(body).max_bytes, expires_at: draft.expires_at }, { status: 201 });
     }
     if (method === "PUT") {
       draft.sha = createHash("sha256").update(body).digest("hex");
       draft.status = "deploying";
       return Response.json({}, { status: 202 });
     }
-    const now = { status: draft.status, binary_sha256: draft.sha, expires_at, error: "bad program" };
+    const now = { status: draft.status, binary_sha256: draft.sha, expires_at: draft.expires_at, error: "bad program" };
     if (draft.status === "deploying") draft.status = draft.end;
     return Response.json(now);
   };
@@ -53,13 +53,22 @@ test("deploys, then updates the same address", async () => {
   assert.equal(draft.made, 1);
 });
 
+test("keeps the same address when Draft extended the saved deadline", async () => {
+  const { path, draft } = setUp(elf(3, 40_000));
+  await deploy(path, quiet);
+  const file = join(path, "../draft.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file)), expires_at: "2020-01-01" }));
+  writeFileSync(path, elf(3, 40_008));
+  assert.equal((await deploy(path, quiet)).address, "Program1");
+  assert.equal(draft.made, 1);
+});
+
 test("asks for a new address when the old one is closed, expired or too small", async () => {
   const { path, draft } = setUp(elf(3));
   await deploy(path, quiet);
   draft.status = "closed";
   assert.equal((await deploy(path, quiet)).address, "Program2");
-  const file = join(path, "../draft.json");
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file)), expires_at: "2020-01-01" }));
+  draft.expires_at = "2020-01-01";
   assert.equal((await deploy(path, quiet)).address, "Program3");
   writeFileSync(path, elf(3, 70_000));
   assert.equal((await deploy(path, quiet)).address, "Program4");
